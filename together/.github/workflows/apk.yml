@@ -1,0 +1,26 @@
+name: Build APK
+on:
+  push:
+    branches: [main]
+    paths: ["android/**", ".github/workflows/apk.yml"]
+  workflow_dispatch:
+    inputs:
+      server:
+        description: "Your address, like https://watch.example.com (empty: the app asks)"
+        required: false
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+      - run: bash android/build.sh "$SERVER"
+        env:
+          SERVER: ${{ inputs.server }}
+          VERSION_CODE: ${{ github.run_number }}
+      - uses: actions/upload-artifact@v4
+        with: { name: Together-apk, path: android/out/Together.apk, if-no-files-found: error }
