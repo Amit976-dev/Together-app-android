@@ -1,26 +1,36 @@
 name: Build APK
 on:
   push:
-    branches: [main]
-    paths: ["android/**", ".github/workflows/apk.yml"]
   workflow_dispatch:
     inputs:
       server:
-        description: "Your address, like https://watch.example.com (empty: the app asks)"
-        required: false
+        description: Server address, like https://watch.example.com (optional)
 permissions:
-  contents: read
+  contents: write
 jobs:
   apk:
     runs-on: ubuntu-latest
+    env:
+      SERVER: ${{ inputs.server }}
+      VERSION_CODE: ${{ github.run_number }}
+      KEY: ${{ secrets.SIGNING_KEY }}
+      PASS: ${{ secrets.SIGNING_PASSWORD }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: "17" }
-      - run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" > /dev/null
-      - run: bash android/build.sh "$SERVER"
-        env:
-          SERVER: ${{ inputs.server }}
-          VERSION_CODE: ${{ github.run_number }}
-      - uses: actions/upload-artifact@v4
-        with: { name: Together-apk, path: android/out/Together.apk, if-no-files-found: error }
+      - name: Build
+        run: |
+          cd "$(dirname "$(git ls-files '*android/build.sh' | head -1)")"
+          grep -q ACCESS_NETWORK_STATE AndroidManifest.xml || sed -i 's|<uses-permission android:name="android.permission.INTERNET" />|&<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />|' AndroidManifest.xml
+          rm -rf signing && mkdir signing
+          if [ -n "$KEY" ]; then
+            echo "$KEY" | base64 -d > signing/together.p12; printf %s "$PASS" > signing/password.txt
+          else
+            openssl rand -hex 24 > signing/password.txt
+            keytool -genkeypair -keystore signing/together.p12 -storetype PKCS12 -storepass "$(cat signing/password.txt)" -alias together -keyalg RSA -keysize 3072 -validity 10950 -dname CN=Together
+          fi
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+          bash build.sh "$SERVER"
+          cp out/Together.apk "$GITHUB_WORKSPACE/"
+      - name: Publish
+        run: gh release create "v1.$VERSION_CODE" Together.apk --target "$GITHUB_SHA" --title "Together 1.$VERSION_CODE" --notes "Open Together.apk on your Android phone to install."
